@@ -2,6 +2,8 @@
 import LocalStorageCookies from "@/cookies";
 import Dropzone from "svelte-file-dropzone"
 import { t } from "@/i18n";
+import { onDestroy } from "svelte";
+import { recordDisplay, type ScreenRecording } from "./screenRecording";
 
 let dragActive: boolean = $state(false);
 let files = {
@@ -30,6 +32,48 @@ let progressBar: HTMLProgressElement | undefined = $state();
 let statusTxt: string = $state("");
 let uploadingNow: boolean = $state(false);
 let form: HTMLFormElement | undefined;
+const canRecord = typeof navigator !== 'undefined'
+    && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+    && typeof MediaRecorder !== 'undefined';
+let askingToRecord = $state(false);
+let recording = $state<ScreenRecording | undefined>(undefined);
+let recordedFile = $state<File | undefined>(undefined);
+let recordingError = $state('');
+let closed = false;
+
+onDestroy(() => {
+    closed = true;
+    recording?.discard();
+});
+
+async function startScreenRecording() {
+    askingToRecord = true;
+    recordingError = '';
+    try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        if (closed) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        recording = recordDisplay(stream);
+        askingToRecord = false;
+        recordedFile = (await recording.finished) ?? undefined;
+        if (!closed && !recordedFile) recordingError = $t('The recording was empty.');
+    } catch (error) {
+        if (!closed && !(error instanceof DOMException && error.name === 'NotAllowedError')) {
+            recordingError = $t('Could not record the screen.');
+        }
+    } finally {
+        askingToRecord = false;
+        recording = undefined;
+    }
+}
+
+function uploadRecording() {
+    if (!recordedFile) return;
+    upload([recordedFile]);
+    recordedFile = undefined;
+}
 
 function afterUpload()
 {
@@ -67,9 +111,8 @@ function abortHandler(_event: ProgressEvent<XMLHttpRequestEventTarget>) {
     afterUpload();
 }
 
-function upload() {
-    for (let i=0; i<files.accepted.length; i++) {
-        var file = files.accepted[i];
+function upload(acceptedFiles: readonly File[]) {
+    for (const file of acceptedFiles) {
         var formdata = new FormData();
         formdata.append("fileupload", file);
         var ajax = new XMLHttpRequest();
@@ -89,8 +132,6 @@ function upload() {
 
         ajax.send(formdata);
     }
-    files.accepted = [];
-    files.rejected = [];
 }
 
 function onDropFiles(e: any) {
@@ -100,12 +141,35 @@ function onDropFiles(e: any) {
     if (files.rejected.length > 0 && files.accepted.length == 0) {
         alert($t("Drop rejected. Only video, audio and image files are allowed."));
     }
-    upload();
+    upload(files.accepted);
+    files.accepted = [];
+    files.rejected = [];
 }
 </script>
 
 
 <div class="w-full h-full inline-block p-0 m-0">
+    {#if canRecord && !uploadingNow}
+        <div class="flex flex-wrap items-center gap-2 px-2 py-2 text-sm">
+            {#if recording}
+                <button type="button" class="rounded bg-slate-700 px-3 py-1 text-white" onclick={recording.stop}>
+                    {$t('Stop recording')}
+                </button>
+            {:else if recordedFile}
+                <button type="button" class="rounded bg-slate-700 px-3 py-1 text-white" onclick={uploadRecording}>
+                    {$t('Upload recording')}
+                </button>
+                <button type="button" class="rounded px-3 py-1" onclick={() => { recordedFile = undefined; }}>
+                    {$t('Discard recording')}
+                </button>
+            {:else}
+                <button type="button" class="rounded bg-slate-700 px-3 py-1 text-white" disabled={askingToRecord} onclick={startScreenRecording}>
+                    {$t('Record screen')}
+                </button>
+            {/if}
+            {#if recordingError}<span role="status">{recordingError}</span>{/if}
+        </div>
+    {/if}
     <div class="w-full h-full" class:display-none={uploadingNow} >
         <Dropzone
             accept={['video/*', 'image/*', 'audio/*']}
