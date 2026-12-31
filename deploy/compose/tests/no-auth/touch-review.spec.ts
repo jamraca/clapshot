@@ -85,8 +85,10 @@ test('touch play, scrub, save a JPEG drawing and reopen its frame', async ({ pag
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
   await page.getByText(note, { exact: true }).tap();
   await expect(canvas).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Timecode' })).toHaveValue(drawingOnWire.timecode!);
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => Math.abs(v.currentTime - frameTime)))
     .toBeLessThan(0.06);
+  expect(await canvas.boundingBox()).toEqual(await video.boundingBox());
   expect(await canvas.evaluate(async (c: HTMLCanvasElement, drawing: string) => {
     const image = new Image();
     image.src = drawing;
