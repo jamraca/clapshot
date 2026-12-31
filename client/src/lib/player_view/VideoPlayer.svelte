@@ -180,7 +180,7 @@ function prepare_drawing(): void
         draw_canvas = document.createElement('canvas');
         draw_canvas.width = videoElem.videoWidth;
         draw_canvas.height = videoElem.videoHeight;
-        draw_canvas.classList.add("absolute", "max-h-full", "max-w-full", "z-[100]");
+        draw_canvas.classList.add("absolute", "max-h-full", "max-w-full", "z-[100]", "touch-none");
         draw_canvas.style.cssText = 'outline: 5px solid red; outline-offset: -5px; cursor:crosshair; left: 50%; top: 50%; transform: translate(-50%, -50%);';
 
         // add mouse up listener to the canvas
@@ -233,18 +233,20 @@ onDestroy(async () => {
 setInterval(() => { loop = videoElem?.loop }, 500);
 
 
-async function handleMove(e: MouseEvent | TouchEvent, target: EventTarget|null) {
-    if (!target) throw new Error("progress bar missing");
+async function handleMove(e: MouseEvent | TouchEvent) {
+    const target = e.currentTarget as HTMLProgressElement;
     const effectiveDuration = getEffectiveDuration();
     if (!effectiveDuration) return; // video not loaded yet
-    // Check for touch event using 'touches' property (TouchEvent global may not exist on desktop Safari)
-    const isTouch = 'touches' in e;
-    if (!isTouch && !(e.buttons & 1)) return; // mouse not down
+    if (!('touches' in e) && !(e.buttons & 1)) return; // mouse not down
+    const clientX = 'touches' in e ? e.touches[0]?.clientX : e.clientX;
+    if (clientX == null) return;
+
+    const { left, right } = target.getBoundingClientRect();
+    if (left === right) return;
+    const fraction = Math.max(0, Math.min(1, (clientX - left) / (right - left)));
+    const newTime = effectiveDuration * fraction;
     const gen = ++scrubGen;
     videoElem.pause();
-    const clientX = isTouch ? (e as TouchEvent).touches[0].clientX : (e as MouseEvent).clientX;
-    const { left, right } = (target as HTMLProgressElement).getBoundingClientRect();
-    const newTime = effectiveDuration * (clientX - left) / (right - left);
 
     // Use stepper for seeking (handles both HTML5 and Mediabunny modes)
     if (videoDecoder) {
@@ -514,22 +516,18 @@ export function hasDrawing() {
     return draw_canvas && draw_canvas.style.visibility == "visible";
 }
 
-// Capture current video frame + drawing as a data URL (base64 encoded image)
-export function getScreenshot() : string
-{
-        let comb = document.createElement('canvas');
-        comb.width  = videoElem.videoWidth;
-        comb.height = videoElem.videoHeight;
-        var ctx = comb.getContext('2d');
-        if (!ctx) throw new Error("Cannot get canvas context");
-        // ctx.drawImage(videoElem, 0, 0);   // Removed, as bgr frame capture is now done when draw mode is entered
-        ctx.drawImage(draw_canvas, 0, 0);
-        // Try WebP first, fall back to JPEG if not supported (Safari doesn't support WebP encoding)
-        const webp = comb.toDataURL("image/webp", 0.8);
-        if (webp.startsWith("data:image/webp")) {
-            return webp;
-        }
-        return comb.toDataURL("image/jpeg", 0.85);
+// The drawing canvas already contains the captured frame and strokes.
+export function getScreenshot(): string | undefined {
+    if (!draw_canvas) return;
+
+    try {
+        const webp = draw_canvas.toDataURL('image/webp', 0.8);
+        if (webp.startsWith('data:image/webp;base64,')) return webp;
+        const jpeg = draw_canvas.toDataURL('image/jpeg', 0.85);
+        if (jpeg.startsWith('data:image/jpeg;base64,')) return jpeg;
+    } catch (error) {
+        console.warn('Cannot encode the drawing canvas', error);
+    }
 }
 
 export async function collabPlay(seek_time: number, looping: boolean) {
@@ -777,6 +775,7 @@ function handlePinClick(id: string) {
 				src="{src}"
 				crossOrigin="anonymous"
 				preload="auto"
+				playsinline
 				class="h-full w-full"
 				style="opacity: {$videoIsReady ? 1.0 : 0}; transition-opacity: 1.0s;"
 				bind:this={videoElem}
@@ -810,10 +809,11 @@ function handlePinClick(id: string) {
 
 		<div class="flex-1 space-y-0 leading-none relative">
 			<progress value="{(time / getEffectiveDuration()) || 0}"
-				class="w-full h-[2em] hover:cursor-pointer"
-				onmousedown={preventDefault((e)=>handleMove(e as MouseEvent, e.target))}
-				onmousemove={(e)=>handleMove(e as MouseEvent, e.target)}
-				ontouchmove={preventDefault((e)=>handleMove(e as TouchEvent, e.target))}
+				class="w-full h-[2em] hover:cursor-pointer touch-none"
+				onmousedown={preventDefault((e) => handleMove(e as MouseEvent))}
+				onmousemove={handleMove}
+				ontouchstart={handleMove}
+				ontouchmove={handleMove}
 			></progress>
             {#if loopStartTime>0 || loopEndTime>0}
                 <div class="absolute bottom-1 border-2 h-0 pointer-events-none border-amber-600" style="left: {loopStartTime/getEffectiveDuration()*100.0}%; width: {(loopEndTime-loopStartTime)/getEffectiveDuration()*100.0}%"></div>

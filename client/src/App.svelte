@@ -110,13 +110,20 @@ function onCommentInputButton(e: any) {
 
     if (e.action == "send")
     {
-        if (videoPlayer && (e.comment_text != "" || videoPlayer.hasDrawing()))
+        if (videoPlayer)
         {
+            const hasDrawing = videoPlayer.hasDrawing();
+            if (!e.comment_text && !hasDrawing) return;
+            const drawing = hasDrawing ? videoPlayer.getScreenshot() : undefined;
+            if (hasDrawing && !drawing) {
+                acts.add({mode: 'danger', message: $t('Could not save the drawing. Your comment and drawing are still open.'), lifetime: 5});
+                return false;
+            }
             wsEmit({addComment: {
                 mediaFileId: $mediaFileId!,
-                comment: e.comment_text,
-                drawing: videoPlayer ? videoPlayer.getScreenshot() : "",
-                timecode: e.is_timed && videoPlayer ? videoPlayer.getCurTimecode() : "",
+                comment: e.comment_text ?? '',
+                drawing,
+                timecode: e.is_timed ? videoPlayer.getCurTimecode() : "",
                 subtitleId: $curSubtitle?.id
             }});
         }
