@@ -71,8 +71,10 @@ async function startScreenRecording() {
 
 function uploadRecording() {
     if (!recordedFile) return;
-    upload([recordedFile]);
-    recordedFile = undefined;
+    uploadingNow = true;
+    upload([recordedFile], uploaded => {
+        if (recordedFile === uploaded) recordedFile = undefined;
+    });
 }
 
 function afterUpload()
@@ -111,14 +113,17 @@ function abortHandler(_event: ProgressEvent<XMLHttpRequestEventTarget>) {
     afterUpload();
 }
 
-function upload(acceptedFiles: readonly File[]) {
+function upload(acceptedFiles: readonly File[], onUploaded?: (file: File) => void) {
     for (const file of acceptedFiles) {
         var formdata = new FormData();
         formdata.append("fileupload", file);
         var ajax = new XMLHttpRequest();
         statusTxt = $t("Uploading: {filename}...", { filename: file.name });
         ajax.upload.addEventListener("progress", progressHandler, false);
-        ajax.addEventListener("load", completeHandler, false);
+        ajax.addEventListener("load", event => {
+            completeHandler(event);
+            if (ajax.status >= 200 && ajax.status < 300) onUploaded?.(file);
+        }, false);
         ajax.addEventListener("error", errorHandler, false) ;
         ajax.addEventListener("abort", abortHandler, false);
         ajax.open("POST", postUrl);
