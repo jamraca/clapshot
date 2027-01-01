@@ -121,8 +121,15 @@ function upload(acceptedFiles: readonly File[], onUploaded?: (file: File) => voi
         statusTxt = $t("Uploading: {filename}...", { filename: file.name });
         ajax.upload.addEventListener("progress", progressHandler, false);
         ajax.addEventListener("load", event => {
+            // The upload endpoint acknowledges accepted files with HTTP 200 and "Ok".
+            // A login page reached after a redirect can also return HTTP 200.
+            if (onUploaded && (ajax.status !== 200 || ajax.responseText !== "Ok")) {
+                statusTxt = $t("Upload Failed");
+                afterUpload();
+                return;
+            }
             completeHandler(event);
-            if (ajax.status >= 200 && ajax.status < 300) onUploaded?.(file);
+            onUploaded?.(file);
         }, false);
         ajax.addEventListener("error", errorHandler, false) ;
         ajax.addEventListener("abort", abortHandler, false);
@@ -154,7 +161,7 @@ function onDropFiles(e: any) {
 
 
 <div class="w-full h-full inline-block p-0 m-0">
-    {#if canRecord && !uploadingNow}
+    {#if recording || (canRecord && !uploadingNow)}
         <div class="flex flex-wrap items-center gap-2 px-2 py-2 text-sm">
             {#if recording}
                 <button type="button" class="rounded bg-slate-700 px-3 py-1 text-white" onclick={recording.stop}>
