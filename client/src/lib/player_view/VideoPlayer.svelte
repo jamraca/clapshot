@@ -32,6 +32,7 @@ let videoElem: any = $state();
 let time: number = $state(0);
 let duration: number | undefined = $state();
 let paused: boolean = $state(true);
+let frameAspect = $state<number>();
 
 // Pending seek to apply once the (newly opened) media's metadata is loaded. Used when Organizer
 // wants to open a video at a specific time/frame, but the video isn't loaded yet so we don't know its duration/frame count.
@@ -42,6 +43,7 @@ export function queueSeekOnLoad(timeSec: number, resume: boolean) {
 }
 
 function onLoadedMetadata() {
+    if (videoElem.videoHeight) frameAspect = videoElem.videoWidth / videoElem.videoHeight;
     prepare_drawing();
     if (queuedSeek) {
         const dur = videoElem.duration;
@@ -180,8 +182,8 @@ function prepare_drawing(): void
         draw_canvas = document.createElement('canvas');
         draw_canvas.width = videoElem.videoWidth;
         draw_canvas.height = videoElem.videoHeight;
-        draw_canvas.classList.add("absolute", "max-h-full", "max-w-full", "z-[100]");
-        draw_canvas.style.cssText = 'outline: 5px solid red; outline-offset: -5px; cursor:crosshair; left: 50%; top: 50%; transform: translate(-50%, -50%);';
+        draw_canvas.classList.add("absolute", "inset-0", "h-full", "w-full", "z-[100]", "touch-none");
+        draw_canvas.style.cssText = 'outline: 5px solid red; outline-offset: -5px; cursor:crosshair;';
 
         // add mouse up listener to the canvas
         draw_canvas.addEventListener('mouseup', function(e: MouseEvent) {
@@ -233,18 +235,20 @@ onDestroy(async () => {
 setInterval(() => { loop = videoElem?.loop }, 500);
 
 
-async function handleMove(e: MouseEvent | TouchEvent, target: EventTarget|null) {
-    if (!target) throw new Error("progress bar missing");
+async function handleMove(e: MouseEvent | TouchEvent) {
+    const target = e.currentTarget as HTMLProgressElement;
     const effectiveDuration = getEffectiveDuration();
     if (!effectiveDuration) return; // video not loaded yet
-    // Check for touch event using 'touches' property (TouchEvent global may not exist on desktop Safari)
-    const isTouch = 'touches' in e;
-    if (!isTouch && !(e.buttons & 1)) return; // mouse not down
+    if (!('touches' in e) && !(e.buttons & 1)) return; // mouse not down
+    const clientX = 'touches' in e ? e.touches[0]?.clientX : e.clientX;
+    if (clientX == null) return;
+
+    const { left, right } = target.getBoundingClientRect();
+    if (left === right) return;
+    const fraction = Math.max(0, Math.min(1, (clientX - left) / (right - left)));
+    const newTime = effectiveDuration * fraction;
     const gen = ++scrubGen;
     videoElem.pause();
-    const clientX = isTouch ? (e as TouchEvent).touches[0].clientX : (e as MouseEvent).clientX;
-    const { left, right } = (target as HTMLProgressElement).getBoundingClientRect();
-    const newTime = effectiveDuration * (clientX - left) / (right - left);
 
     // Use stepper for seeking (handles both HTML5 and Mediabunny modes)
     if (videoDecoder) {
@@ -462,8 +466,12 @@ function seekSideEffects() {
 export async function seekToSMPTE(smpte: string) {
     seekSideEffects();
     try {
-        const time = TimecodeUtils.smpteToTime(smpte, videoDecoder!.frameRate);
-        await videoDecoder!.seekToTime(time);
+        const frameRate = videoDecoder!.frameRate;
+        let frame = TimecodeUtils.smpteToFrame(smpte, frameRate);
+        // Fractional-rate timecodes can round down when parsed. Match the
+        // label generated for the original frame before seeking into it.
+        if (TimecodeUtils.frameToSMPTE(frame + 1, frameRate) === smpte) frame++;
+        await videoDecoder!.seekToFrame(frame);
     } catch(err) {
         acts.add({mode: 'warning', message: $t("Seek failed to: {target}", { target: smpte }), lifetime: 3});
     }
@@ -514,22 +522,18 @@ export function hasDrawing() {
     return draw_canvas && draw_canvas.style.visibility == "visible";
 }
 
-// Capture current video frame + drawing as a data URL (base64 encoded image)
-export function getScreenshot() : string
-{
-        let comb = document.createElement('canvas');
-        comb.width  = videoElem.videoWidth;
-        comb.height = videoElem.videoHeight;
-        var ctx = comb.getContext('2d');
-        if (!ctx) throw new Error("Cannot get canvas context");
-        // ctx.drawImage(videoElem, 0, 0);   // Removed, as bgr frame capture is now done when draw mode is entered
-        ctx.drawImage(draw_canvas, 0, 0);
-        // Try WebP first, fall back to JPEG if not supported (Safari doesn't support WebP encoding)
-        const webp = comb.toDataURL("image/webp", 0.8);
-        if (webp.startsWith("data:image/webp")) {
-            return webp;
-        }
-        return comb.toDataURL("image/jpeg", 0.85);
+// The drawing canvas already contains the captured frame and strokes.
+export function getScreenshot(): string | undefined {
+    if (!draw_canvas) return;
+
+    try {
+        const webp = draw_canvas.toDataURL('image/webp', 0.8);
+        if (webp.startsWith('data:image/webp;base64,')) return webp;
+        const jpeg = draw_canvas.toDataURL('image/jpeg', 0.85);
+        if (jpeg.startsWith('data:image/jpeg;base64,')) return jpeg;
+    } catch (error) {
+        console.warn('Cannot encode the drawing canvas', error);
+    }
 }
 
 export async function collabPlay(seek_time: number, looping: boolean) {
@@ -768,16 +772,20 @@ function handlePinClick(id: string) {
     class="w-full h-full flex flex-col object-contain relative {isFullscreen ? 'bg-black' : ''} {isFullscreen && !controlsVisible ? 'cursor-none' : ''}"
     role="main"
 >
-	<div  class="flex-1 grid place-items-center relative min-h-[12em]"
+	<div  class="flex-1 grid place-items-center relative min-h-[12em] [container-type:size]"
 			 style="{debug_layout?'border: 2px solid orange;':''}">
-		<div bind:this={videoCanvasContainer} class="absolute h-full {debug_layout?'border-4 border-x-zinc-50':''}">
+		<div bind:this={videoCanvasContainer}
+			 class="absolute inset-0 m-auto {debug_layout?'border-4 border-x-zinc-50':''}"
+			 style:width={frameAspect ? `min(100cqw, calc(100cqh * ${frameAspect}))` : '100%'}
+			 style:height={frameAspect ? `min(100cqh, calc(100cqw / ${frameAspect}))` : '100%'}>
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video
 				transition:scale
 				src="{src}"
 				crossOrigin="anonymous"
 				preload="auto"
-				class="h-full w-full"
+				playsinline
+				class="h-full w-full object-contain"
 				style="opacity: {$videoIsReady ? 1.0 : 0}; transition-opacity: 1.0s;"
 				bind:this={videoElem}
 				onloadedmetadata={onLoadedMetadata}
@@ -810,10 +818,11 @@ function handlePinClick(id: string) {
 
 		<div class="flex-1 space-y-0 leading-none relative">
 			<progress value="{(time / getEffectiveDuration()) || 0}"
-				class="w-full h-[2em] hover:cursor-pointer"
-				onmousedown={preventDefault((e)=>handleMove(e as MouseEvent, e.target))}
-				onmousemove={(e)=>handleMove(e as MouseEvent, e.target)}
-				ontouchmove={preventDefault((e)=>handleMove(e as TouchEvent, e.target))}
+				class="w-full h-[2em] hover:cursor-pointer touch-none"
+				onmousedown={preventDefault((e) => handleMove(e as MouseEvent))}
+				onmousemove={handleMove}
+				ontouchstart={handleMove}
+				ontouchmove={handleMove}
 			></progress>
             {#if loopStartTime>0 || loopEndTime>0}
                 <div class="absolute bottom-1 border-2 h-0 pointer-events-none border-amber-600" style="left: {loopStartTime/getEffectiveDuration()*100.0}%; width: {(loopEndTime-loopStartTime)/getEffectiveDuration()*100.0}%"></div>
@@ -831,18 +840,18 @@ function handlePinClick(id: string) {
 
 
 		<!-- playback controls -->
-		<div class="flex p-1">
+		<div class="flex flex-wrap items-center gap-y-2 p-1">
 
 			<!-- Play/Pause -->
-			<span class="flex-1 text-left ml-8 space-x-3 text-l whitespace-nowrap">
+			<span class="flex-1 text-left ml-2 lg:ml-8 space-x-3 text-l whitespace-nowrap">
 				<button class="hover:text-amber-600 fa-solid fa-chevron-left" onclick={() => step_video(-1)} disabled={time==0} title="Step backwards" aria-label="Step backwards"></button>
 				<button class="hover:text-amber-600 w-4 fa-solid {paused ? (loop ? 'fa-repeat' : 'fa-play') : 'fa-pause'}" id="playbutton" onclick={togglePlay} title="Play/Pause" aria-label="Play/Pause"></button>
 				<button class="hover:text-amber-600 fa-solid fa-chevron-right" onclick={() => step_video(1)} title="Step forwards" aria-label="Step forwards"></button>
 
 				<!-- Timecode -->
 				<span class="flex-0 mx-4 text-sm font-mono">
-					<input class="bg-transparent hover:bg-gray-700 w-32" value="{currentTimecode}" onchange={(e) => onTimecodeEdited(e)}/>
-					FR <input class="bg-transparent hover:bg-gray-700 w-16" value="{currentFrame}" onchange={(e) => onFrameEdited(e)}/>
+					<input class="bg-transparent hover:bg-gray-700 w-32" aria-label="Timecode" value="{currentTimecode}" onchange={(e) => onTimecodeEdited(e)}/>
+					FR <input class="bg-transparent hover:bg-gray-700 w-16" aria-label="Frame" value="{currentFrame}" onchange={(e) => onFrameEdited(e)}/>
 				</span>
 
                {#if !$collabId}

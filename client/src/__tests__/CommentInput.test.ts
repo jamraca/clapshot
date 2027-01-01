@@ -503,6 +503,20 @@ describe('CommentInput.svelte', () => {
   });
 
   describe('Edge cases and error handling', () => {
+    it('keeps the draft open when drawing submission is refused', async () => {
+      const onbuttonclicked = vi.fn(({ action }) => action === 'send' ? false : undefined);
+      render(CommentInput, { props: { onbuttonclicked } });
+
+      const draw = screen.getByRole('button', { name: 'Draw on video' });
+      const note = screen.getByPlaceholderText(/Add a comment/);
+      await mockUser.click(draw);
+      await mockUser.type(note, 'Review this frame');
+      await mockUser.click(screen.getByRole('button', { name: /send/i }));
+
+      expect(note).toHaveValue('Review this frame');
+      expect(draw).toHaveClass('border-2');
+    });
+
     it('should handle empty text submission gracefully', async () => {
       const eventSpy = vi.fn();
       render(CommentInput, {

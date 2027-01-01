@@ -103,6 +103,7 @@ vi.mock('@/stores', () => {
     }),
     curSubtitle: createMockStore(null),
     allComments: createMockStore([]),
+    clientConfig: createMockStore({ enable_mediabunny: false }),
     collabId: createMockStore(null)
   };
 });
@@ -372,14 +373,17 @@ describe('VideoPlayer.svelte - Elementary Tests', () => {
       }).not.toThrow();
     });
 
-    it('should return string from getScreenshot', () => {
+    it('should encode the initialized drawing canvas', async () => {
       const { component } = render(VideoPlayer, { props: { src: 'test-video.mp4' } });
-      
-      expect(() => {
-        const screenshot = component.getScreenshot();
-        expect(typeof screenshot).toBe('string');
-        expect(screenshot).toMatch(/^data:image/); // Should be data URL
-      }).not.toThrow();
+      expect(component.getScreenshot()).toBeUndefined();
+      const video = document.querySelector('video')!;
+      Object.defineProperties(video, {
+        videoWidth: { value: 1920 },
+        videoHeight: { value: 1080 },
+      });
+      await fireEvent.loadedMetadata(video);
+      component.onToggleDraw(true);
+      expect(component.getScreenshot()).toMatch(/^data:image\/webp;base64,/);
     });
 
     it('should handle hasDrawing state', () => {
@@ -1404,6 +1408,12 @@ describe('VideoPlayer.svelte - Elementary Tests', () => {
         const seekedSpy = vi.fn();
         const subtitleEventSpy = vi.fn();
         const { component } = render(VideoPlayer, { props: { src: 'workflow-video.mp4', oncollabreport: collabReportSpy, onseeked: seekedSpy, onchangesubtitle: subtitleEventSpy } });
+        const video = document.querySelector('video')!;
+        Object.defineProperties(video, {
+          videoWidth: { value: 1920 },
+          videoHeight: { value: 1080 },
+        });
+        await fireEvent.loadedMetadata(video);
 
         // STEP 1: Navigate to specific time in video
         // User seeks to 30 seconds where they want to add a comment
@@ -1469,7 +1479,7 @@ describe('VideoPlayer.svelte - Elementary Tests', () => {
         const screenshot = component.getScreenshot();
         expect(screenshot).toMatch(/^data:image/);
         expect(typeof screenshot).toBe('string');
-        expect(screenshot.length).toBeGreaterThan(0);
+        expect(screenshot).toBeTruthy();
 
         // STEP 7: Switch subtitle context
         // User realizes they want to comment on a different subtitle
@@ -1579,8 +1589,8 @@ describe('VideoPlayer.svelte - Elementary Tests', () => {
           }
         }).not.toThrow();
 
-        // getCurFrame returns 0 as fallback since videoDecoder is not initialized in test environment
-        expect(component.getCurFrame()).toBe(0);
+        // The initialized 30 fps decoder stays at the 30-second drawing frame.
+        expect(component.getCurFrame()).toBe(900);
 
         // CLEANUP VERIFICATION: Component should handle cleanup properly
         expect(() => {

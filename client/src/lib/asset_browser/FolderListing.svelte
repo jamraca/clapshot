@@ -1,7 +1,7 @@
 <script lang="ts">
-    import { createBubbler, stopPropagation } from 'svelte/legacy';
+    import { createBubbler } from 'svelte/legacy';
 
-    const bubble = createBubbler();
+    const bubbleClick = createBubbler()('click');
 
 import {dndzone, TRIGGERS, SOURCES, SHADOW_ITEM_MARKER_PROPERTY_NAME, type DndEvent} from "svelte-dnd-action";
 import PopupMenu from './PopupMenu.svelte';
@@ -107,9 +107,27 @@ const dispatch = createEventDispatcher();
 
 let isDragging = $state(false);
 let lastSelectedItemId = $state<string | null>(null);
+let pressedTouchTile: string | undefined;
 
 function mapDefItems(items: VideoListDefItem[]) {
     return folderItemsToIDs(items.map((it)=>it.obj));
+}
+
+function handleTileClick(event: MouseEvent, item: VideoListDefItem) {
+    event.stopPropagation();
+    // WebKit can report the compatibility click as mouse after a touch pointerdown.
+    const touchPointerClick = event.isTrusted && event.detail > 0 && pressedTouchTile === item.id;
+    pressedTouchTile = undefined;
+    // svelte-dnd-action cancels the native click and dispatches a plain Event
+    // for a touch release that did not start a drag.
+    const touchTap = touchPointerClick || (event as PointerEvent).pointerType === 'touch' ||
+        (!dragDisabled && event.constructor === Event);
+    if (touchTap && !isDragging && !isShadowItem(item)) {
+        $selectedTiles = {};
+        dispatchOpenItem(item.id);
+        return;
+    }
+    bubbleClick(event);
 }
 
 function getItemsInRange(startId: string, endId: string): VideoListDefItem[] {
@@ -388,7 +406,9 @@ function enterKeyInterceptor(node: HTMLElement) {
                 role="button"
                 tabindex="0"
                 class:selectedTile={Object.keys($selectedTiles).includes(item.id)}
-                onclick={stopPropagation(bubble('click'))}
+                onpointerdown={(event) => { pressedTouchTile = event.pointerType === 'touch' ? item.id : undefined; }}
+                onpointercancel={() => { pressedTouchTile = undefined; }}
+                onclick={(event) => handleTileClick(event, item)}
                 ondblclick={(_e) => {$selectedTiles = {}; dispatchOpenItem(item.id)}}
                 onmousedown={(e) => handleMouseDown(item.id, e)}
                 onmouseup={(e) => handleMouseUp(e, item)}
@@ -443,6 +463,7 @@ function enterKeyInterceptor(node: HTMLElement) {
 
     overflow: clip;
     cursor: pointer;
+    touch-action: manipulation;
 }
 
 :global(.video-list-tile-sqr:hover) {
