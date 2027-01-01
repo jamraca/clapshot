@@ -9,12 +9,12 @@ import { t } from '@/i18n';
 
 
 interface Props {
-    onbuttonclicked?: (event: {action: string, comment_text?: string, is_timed?: boolean, is_draw_mode?: boolean, color?: string}) => void;
+    onbuttonclicked?: (event: {action: string, comment_text?: string, is_timed?: boolean, is_draw_mode?: boolean, color?: string}) => unknown;
 }
 
 let { onbuttonclicked }: Props = $props();
 
-let inputText: any = $state();
+let inputText = $state<string>();
 let drawMode = $state(false);
 let timedComment = $state(true);
 let curColor = $state("red");
@@ -27,7 +27,7 @@ function sendDrawModeToParent() {
     if (onbuttonclicked) onbuttonclicked({'action': 'draw', 'is_draw_mode': drawMode});
 }
 function onClickSend() {
-    if (onbuttonclicked) onbuttonclicked({'action': 'send', 'comment_text': inputText, 'is_timed': timedComment});
+    if (onbuttonclicked?.({'action': 'send', 'comment_text': inputText, 'is_timed': timedComment}) === false) return;
     inputText = "";
     drawMode = false;
     sendDrawModeToParent();

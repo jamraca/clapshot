@@ -286,8 +286,13 @@ impl ServerState {
                 if !drawing.starts_with("data:") {
                     let path = self.media_files_dir.join(&c.media_file_id).join("drawings").join(&drawing);
                     if path.exists() {
+                        let mime = match path.extension().and_then(|ext| ext.to_str()) {
+                            Some("jpg") => "image/jpeg",
+                            Some("png") => "image/png",
+                            _ => "image/webp", // Legacy drawings used WebP.
+                        };
                         let data = tokio::fs::read(path).await?;
-                        *drawing = format!("data:image/webp;base64,{}", Base64GP::STANDARD_NO_PAD.encode(&data));
+                        *drawing = format!("data:{mime};base64,{}", Base64GP::STANDARD_NO_PAD.encode(&data));
                     } else {
                         tracing::warn!("Drawing file not found for comment: {}", c.id);
                         c.comment += " [DRAWING NOT FOUND]";

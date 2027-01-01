@@ -110,13 +110,20 @@ function onCommentInputButton(e: any) {
 
     if (e.action == "send")
     {
-        if (videoPlayer && (e.comment_text != "" || videoPlayer.hasDrawing()))
+        if (videoPlayer)
         {
+            const hasDrawing = videoPlayer.hasDrawing();
+            if (!e.comment_text && !hasDrawing) return;
+            const drawing = hasDrawing ? videoPlayer.getScreenshot() : undefined;
+            if (hasDrawing && !drawing) {
+                acts.add({mode: 'danger', message: $t('Could not save the drawing. Your comment and drawing are still open.'), lifetime: 5});
+                return false;
+            }
             wsEmit({addComment: {
                 mediaFileId: $mediaFileId!,
-                comment: e.comment_text,
-                drawing: videoPlayer ? videoPlayer.getScreenshot() : "",
-                timecode: e.is_timed && videoPlayer ? videoPlayer.getCurTimecode() : "",
+                comment: e.comment_text ?? '',
+                drawing,
+                timecode: e.is_timed ? videoPlayer.getCurTimecode() : "",
                 subtitleId: $curSubtitle?.id
             }});
         }
@@ -145,6 +152,7 @@ function onCommentInputButton(e: any) {
 
 function onDisplayComment(e: any) {
     if (!$curVideo) { throw Error("No video loaded"); }
+    videoPlayer?.setPlayback(false, "comment_activate");
     if (videoPlayer && e.timecode) videoPlayer.seekToSMPTE(e.timecode);
     // Close draw mode while showing (drawing from a saved) comment
     if (videoPlayer && e.drawing) { videoPlayer.setDrawing(e.drawing); }
@@ -1084,7 +1092,7 @@ function onMediaFileListPopupAction(e: { detail: { action: Proto3.ActionDef, ite
         <!-- ========== video review widgets ============= -->
         <div transition:slide class="flex h-full w-full {debugLayout?'border-2 border-blue-700':''}">
 
-            <div transition:slide class="flex-1 flex flex-col {debugLayout?'border-2 border-purple-600':''}">
+            <div transition:slide class="flex-1 min-w-0 flex flex-col {debugLayout?'border-2 border-purple-600':''}">
                 <div class="flex-1 bg-cyan-900">
                     <VideoPlayer
                         bind:this={videoPlayer} src={$curVideo.playbackUrl}
@@ -1101,7 +1109,7 @@ function onMediaFileListPopupAction(e: { detail: { action: Proto3.ActionDef, ite
             </div>
 
             {#if $allComments.length > 0 || $curSubtitle}
-            <div id="comment_list" transition:fade class="flex flex-col h-full w-72 bg-gray-900 py-2 px-2 ml-2">
+            <div id="comment_list" transition:fade class="flex flex-col h-full w-56 lg:w-72 shrink-0 bg-gray-900 py-2 px-2 ml-2">
                 {#if countTimedRootComments($allComments) >= 2}
                 <div class="flex-none flex items-center text-xs text-gray-500 pb-1">
                     <button class="hover:text-gray-300 transition-colors" onclick={toggleCommentSort}>

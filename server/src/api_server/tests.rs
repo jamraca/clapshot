@@ -268,6 +268,41 @@ async fn test_api_add_plain_comment()
 
 #[tokio::test]
 #[traced_test]
+async fn test_api_reopens_saved_jpeg_and_png_drawings() {
+    api_test! {[ws, ts]
+        let media = &ts.media_files[0];
+        open_media_file(&mut ws, &media.id).await;
+        let timecode = "00:00:01:12";
+        let mut originals = Vec::new();
+
+        for mime in ["image/jpeg", "image/png"] {
+            // Test the encoded bytes and media type across the actual websocket and disk.
+            let drawing = format!("data:{mime};base64,SU1BR0VfREFUQQ==");
+            send_server_cmd!(ws, AddComment, AddComment {
+                media_file_id: media.id.clone(), comment: mime.into(),
+                drawing: Some(drawing.clone()), timecode: Some(timecode.into()), ..Default::default()
+            });
+            let reply = expect_client_cmd!(&mut ws, AddComments);
+            originals.push((reply.comments[0].id.clone(), drawing));
+        }
+
+        let mut reopened = connect_client_ws(&ts.ws_url, "user.num1").await;
+        send_server_cmd!(reopened, OpenMediaFile, OpenMediaFile{media_file_id: media.id.clone()});
+        expect_client_cmd!(&mut reopened, OpenMediaFile);
+        let comments = expect_client_cmd!(&mut reopened, AddComments);
+        for (id, original) in originals {
+            let comment = comments.comments.iter().find(|c| c.id == id).unwrap();
+            let original = data_url::DataUrl::process(&original).unwrap();
+            let saved = data_url::DataUrl::process(comment.drawing.as_ref().unwrap()).unwrap();
+            assert_eq!(saved.mime_type(), original.mime_type());
+            assert_eq!(saved.decode_to_vec().unwrap().0, original.decode_to_vec().unwrap().0);
+            assert_eq!(comment.timecode.as_deref(), Some(timecode));
+        }
+    }
+}
+
+#[tokio::test]
+#[traced_test]
 async fn test_api_comment_other_users_video()
 {
     api_test! {[ws, ts]
