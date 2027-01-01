@@ -107,6 +107,7 @@ const dispatch = createEventDispatcher();
 
 let isDragging = $state(false);
 let lastSelectedItemId = $state<string | null>(null);
+let pressedTouchTile: string | undefined;
 
 function mapDefItems(items: VideoListDefItem[]) {
     return folderItemsToIDs(items.map((it)=>it.obj));
@@ -114,9 +115,12 @@ function mapDefItems(items: VideoListDefItem[]) {
 
 function handleTileClick(event: MouseEvent, item: VideoListDefItem) {
     event.stopPropagation();
+    // WebKit can report the compatibility click as mouse after a touch pointerdown.
+    const touchPointerClick = event.isTrusted && event.detail > 0 && pressedTouchTile === item.id;
+    pressedTouchTile = undefined;
     // svelte-dnd-action cancels the native click and dispatches a plain Event
     // for a touch release that did not start a drag.
-    const touchTap = (event as PointerEvent).pointerType === 'touch' ||
+    const touchTap = touchPointerClick || (event as PointerEvent).pointerType === 'touch' ||
         (!dragDisabled && event.constructor === Event);
     if (touchTap && !isDragging && !isShadowItem(item)) {
         $selectedTiles = {};
@@ -402,6 +406,8 @@ function enterKeyInterceptor(node: HTMLElement) {
                 role="button"
                 tabindex="0"
                 class:selectedTile={Object.keys($selectedTiles).includes(item.id)}
+                onpointerdown={(event) => { pressedTouchTile = event.pointerType === 'touch' ? item.id : undefined; }}
+                onpointercancel={() => { pressedTouchTile = undefined; }}
                 onclick={(event) => handleTileClick(event, item)}
                 ondblclick={(_e) => {$selectedTiles = {}; dispatchOpenItem(item.id)}}
                 onmousedown={(e) => handleMouseDown(item.id, e)}
